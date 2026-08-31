@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pixel Driver</title>
+    <style>
+      :root {
+        --bg: #0f1220;
+        --grass: #1e8a4b;
+        --road: #2a2d36;
+        --line: #f5f7fb;
+        --hud: #dfe7ff;
+        --crash: #ff5d5d;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at top, #1a2033, var(--bg));
+        font-family: Arial, sans-serif;
+      }
+
+      canvas {
+        width: min(92vw, 420px);
+        height: auto;
+        display: block;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+        border: 4px solid #111827;
+        box-shadow: 0 0 28px rgba(0, 0, 0, 0.6);
+        background: #111827;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game" width="240" height="400"></canvas>
+
+    <script>
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+
+      const ROAD = {
+        x: 70,
+        width: 100,
+        laneCount: 3,
+      };
+
+      ROAD.laneWidth = ROAD.width / ROAD.laneCount;
+
+      const controls = {
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+      };
+
+      let lastTime = 0;
+      let score = 0;
+      let gameOver = false;
+      let restartTimer = 0;
+      let spawnTimer = 0;
+      let roadScroll = 0;
+
+      const player = {
+        x: 92,
+        y: 325,
+        w: 14,
+        h: 22,
+        speed: 2.2,
+      };
+
+      let enemies = [];
+
+      function laneCenter(index) {
+        return ROAD.x + index * ROAD.laneWidth + ROAD.laneWidth / 2;
+      }
+
+      function clamp(value, min, max) {
+        return Math.min(Math.max(value, min), max);
+      }
+
+      function resetGame() {
+        player.x = 92;
+        player.y = 325;
+        enemies = [];
+        score = 0;
+        gameOver = false;
+        restartTimer = 0;
+        spawnTimer = 700;
+        roadScroll = 0;
+      }
+
+      function spawnEnemy() {
+        const lane = Math.floor(Math.random() * ROAD.laneCount);
+        const x = laneCenter(lane) - 7;
+        const car = {
+          x,
+          y: -22,
+          w: 14,
+          h: 22,
+          speed: 1.4 + Math.random() * 1.1 + score * 0.008,
+          color: ['#ff7f50', '#ffd166', '#7bdff2', '#f4a261', '#b5179e', '#06d6a0'][Math.floor(Math.random() * 6)],
+        };
+        enemies.push(car);
+      }
+
+      function intersects(a, b) {
+        return (
+          a.x < b.x + b.w &&
+          a.x + a.w > b.x &&
+          a.y < b.y + b.h &&
+          a.y + a.h > b.y
+        );
+      }
+
+      function drawPixelRect(x, y, w, h, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+      }
+
+      function drawCar(x, y, w, h, color) {
+        drawPixelRect(x, y, w, h, color);
+        drawPixelRect(x + 2, y + 2, w - 4, h - 4, '#111827');
+        drawPixelRect(x + 3, y + 4, w - 6, 6, '#dfe7ff');
+        drawPixelRect(x + 3, y + h - 6, w - 6, 4, '#dfe7ff');
+        drawPixelRect(x + 1, y + 3, 2, 4, '#ffdd57');
+        drawPixelRect(x + w - 3, y + 3, 2, 4, '#ffdd57');
+        drawPixelRect(x + 1, y + h - 7, 2, 4, '#ffdd57');
+        drawPixelRect(x + w - 3, y + h - 7, 2, 4, '#ffdd57');
+      }
+
+      function drawRoad() {
+        ctx.fillStyle = '#1f8451';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#2d2f36';
+        ctx.fillRect(ROAD.x, 0, ROAD.width, canvas.height);
+
+        const stripeLength = 18;
+        const stripeGap = 12;
+        const stripeWidth = 4;
+        const baseOffset = roadScroll % (stripeLength + stripeGap);
+
+        for (let y = -stripeLength; y < canvas.height + stripeLength; y += stripeLength + stripeGap) {
+          const drawY = y + baseOffset;
+          ctx.fillStyle = '#f5f7fb';
+          ctx.fillRect(ROAD.x + ROAD.laneWidth - 2, drawY, stripeWidth, stripeLength);
+          ctx.fillRect(ROAD.x + ROAD.laneWidth * 2 - 2, drawY, stripeWidth, stripeLength);
+        }
+
+        ctx.fillStyle = '#1e6f43';
+        ctx.fillRect(0, 0, ROAD.x, canvas.height);
+        ctx.fillRect(ROAD.x + ROAD.width, 0, canvas.width - ROAD.x - ROAD.width, canvas.height);
+      }
+
+      function drawHUD() {
+        ctx.fillStyle = 'rgba(15, 18, 32, 0.35)';
+        ctx.fillRect(0, 0, canvas.width, 24);
+        ctx.fillStyle = '#dfe7ff';
+        ctx.font = 'bold 10px Arial';
+        ctx.fillText(`SCORE: ${Math.floor(score)}`, 10, 16);
+      }
+
+      function drawGame() {
+        drawRoad();
+
+        for (const car of enemies) {
+          drawCar(car.x, car.y, car.w, car.h, car.color);
+        }
+
+        drawCar(player.x, player.y, player.w, player.h, '#4cc9f0');
+        drawHUD();
+
+        if (gameOver) {
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = '#ff5d5d';
+          ctx.font = 'bold 18px Arial';
+          ctx.fillText('CRASH!', 78, 190);
+          ctx.font = 'bold 10px Arial';
+          ctx.fillText('RESTARTING...', 70, 210);
+        }
+      }
+
+      function update(dt) {
+        roadScroll += dt * 0.25;
+
+        if (!gameOver) {
+          const moveX = (controls.right ? 1 : 0) - (controls.left ? 1 : 0);
+          const moveY = (controls.down ? 1 : 0) - (controls.up ? 1 : 0);
+
+          player.x += moveX * player.speed * dt * 0.06;
+          player.y += moveY * player.speed * dt * 0.06;
+
+          player.x = clamp(player.x, ROAD.x + 4, ROAD.x + ROAD.width - player.w - 4);
+          player.y = clamp(player.y, 20, canvas.height - player.h - 10);
+
+          score += dt * 0.02;
+
+          spawnTimer -= dt;
+          if (spawnTimer <= 0) {
+            spawnEnemy();
+            spawnTimer = 900 - Math.min(350, score * 3.5) + Math.random() * 300;
+          }
+
+          for (const car of enemies) {
+            car.y += car.speed * dt * 0.06;
+          }
+
+          for (const car of enemies) {
+            if (intersects(player, car)) {
+              gameOver = true;
+              restartTimer = 900;
+              break;
+            }
+          }
+
+          enemies = enemies.filter((car) => car.y < canvas.height + 25);
+        } else {
+          restartTimer -= dt;
+          if (restartTimer <= 0) {
+            resetGame();
+          }
+        }
+      }
+
+      function gameLoop(timestamp) {
+        const dt = Math.min(32, timestamp - lastTime || 16.7);
+        lastTime = timestamp;
+
+        update(dt);
+        drawGame();
+        requestAnimationFrame(gameLoop);
+      }
+
+      window.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'a') controls.left = true;
+        if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'd') controls.right = true;
+        if (event.key === 'ArrowUp' || event.key.toLowerCase() === 'w') controls.up = true;
+        if (event.key === 'ArrowDown' || event.key.toLowerCase() === 's') controls.down = true;
+      });
+
+      window.addEventListener('keyup', (event) => {
+        if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'a') controls.left = false;
+        if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'd') controls.right = false;
+        if (event.key === 'ArrowUp' || event.key.toLowerCase() === 'w') controls.up = false;
+        if (event.key === 'ArrowDown' || event.key.toLowerCase() === 's') controls.down = false;
+      });
+
+      resetGame();
+      requestAnimationFrame(gameLoop);
+    </script>
+  </body>
+</html>
